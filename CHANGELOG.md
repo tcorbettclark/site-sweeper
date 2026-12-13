@@ -4,6 +4,14 @@ All notable changes to this project are documented here. The format is based
 on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.1] - 2026-12-13
+
+### Changed
+
+- The Playwright Chromium browser is now downloaded automatically, using the
+  Python environment that runs site-sweeper, when it is missing. Previously the
+  run stopped and asked you to install it manually.
+
 ## [0.2.0] - 2026-07-14
 
 ### Added
@@ -31,3 +39,4 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   exactly; a site that turns every check off behaves as the previous release.
 
 [0.2.0]: https://github.com/tcorbettclark/site-sweeper/releases/tag/v0.2.0
+[0.2.1]: https://github.com/tcorbettclark/site-sweeper/releases/tag/v0.2.1
