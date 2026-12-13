@@ -69,7 +69,7 @@ cd site-sweeper
 # Install dependencies
 uv sync
 
-# Install the Playwright browser
+# Optional: pre-download the Playwright browser
 uv run playwright install chromium
 ```
 
@@ -77,8 +77,17 @@ Or with pip:
 
 ```bash
 pip install -e .
+
+# Optional: pre-download Playwright's browser
 playwright install chromium
 ```
+
+site-sweeper drives a headless Chromium browser to load every page (this is
+needed for all crawling, not just screenshots). If the browser is missing it is
+downloaded automatically on the first run, using the same Python environment
+that runs site-sweeper, so the version always matches. The explicit
+`playwright install chromium` step above is only useful if you want to prepare
+the browser ahead of time (for example in CI before going offline).
 
 ## Usage
 

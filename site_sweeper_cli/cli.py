@@ -3,6 +3,8 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import subprocess
+import sys
 from urllib.parse import urlparse
 
 import typer
@@ -15,26 +17,66 @@ app = typer.Typer(
 )
 
 
-def _check_playwright_browsers() -> None:
+def _launch_chromium() -> None:
     from playwright.sync_api import sync_playwright
 
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        browser.close()
+
+
+def _install_chromium(console: Console) -> bool:
+    """Install Playwright's Chromium with the interpreter running site-sweeper.
+
+    Using ``sys.executable -m playwright`` guarantees the browser matches the
+    Playwright version in this environment, which is the whole point of the
+    earlier confusion between a global tool and a project virtualenv.
+    """
+    console.print(
+        "\n[bold]Playwright's Chromium browser is not installed; "
+        "downloading it now...[/bold]\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-m", "playwright", "install", "chromium"],
+        check=False,
+    )
+    return result.returncode == 0
+
+
+def _ensure_playwright_chromium() -> None:
+    """Make sure Playwright's Chromium is usable, installing it if needed.
+
+    Chromium is required for every crawl (not just screenshots): it is the
+    browser that loads each page, extracts its links and reads its canonical
+    tag, title, description and headings.
+    """
+    console = Console()
+
     try:
-        with sync_playwright() as p:
-            browser = p.chromium.launch(headless=True)
-            browser.close()
+        _launch_chromium()
+        return
+    except Exception:
+        # Most likely the browser has not been downloaded yet. Attempt an
+        # install and then retry the launch below.
+        pass
+
+    if not _install_chromium(console):
+        console.print(
+            "\n[bold red]Could not install Playwright's Chromium "
+            "browser.[/bold red]\n"
+            "Install it in the virtualenv that runs site-sweeper with:\n\n"
+            "  [bold]python -m playwright install chromium[/bold]\n"
+        )
+        raise typer.Exit(code=1)
+
+    try:
+        _launch_chromium()
     except Exception as exc:
-        console = Console()
-        # Use ``python -m playwright`` rather than the standalone
-        # ``playwright`` executable: it resolves to the interpreter of the
-        # virtualenv site-sweeper is running in, so the browser is installed
-        # for the correct Playwright version.
         reason = str(exc).strip().splitlines()[0] if str(exc).strip() else repr(exc)
         console.print(
-            "\n[bold red]Could not launch the Playwright Chromium browser.[/bold red]\n"
-            f"  {reason}\n\n"
-            "Install the matching browser in the same virtualenv that runs "
-            "site-sweeper:\n\n"
-            "  [bold]python -m playwright install chromium[/bold]\n"
+            "\n[bold red]Playwright's Chromium browser still cannot be "
+            "launched.[/bold red]\n"
+            f"  {reason}\n"
         )
         raise typer.Exit(code=1)
 
@@ -118,7 +160,7 @@ def _run_crawl(
         Console().print(f"[red]Config error:[/red] {exc}")
         raise typer.Exit(code=1)
 
-    _check_playwright_browsers()
+    _ensure_playwright_chromium()
 
     save_to_svg = os.environ.get("SITE_SWEEPER_SVG")
 
