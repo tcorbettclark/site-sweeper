@@ -2,10 +2,14 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 from urllib.parse import urljoin, urlparse
 
 from playwright.async_api import async_playwright
 from rich.console import Console
+
+if TYPE_CHECKING:
+    from .metadata import ChecksConfig, Finding
 
 
 @dataclass
@@ -17,6 +21,11 @@ class PageResult:
     links: list[str] = field(default_factory=list)
     screenshot_paths: dict[str, str] = field(default_factory=dict)
     is_html: bool = False
+    title: str | None = None
+    description: str | None = None
+    headings: list[int] = field(default_factory=list)
+    h1_texts: list[str] = field(default_factory=list)
+    metadata_checked: bool = False
 
 
 @dataclass
@@ -27,6 +36,15 @@ class CrawlResult:
     blocked_external_links: dict[str, list[str]] = field(default_factory=dict)
     non_canonical_links: dict[str, list[str]] = field(default_factory=dict)
     missing_canonical: dict[str, list[str]] = field(default_factory=dict)
+    #: Metadata findings that belong to a single page, keyed by page URL.
+    metadata_findings: dict[str, list[Finding]] = field(default_factory=dict)
+    #: Crawl-wide metadata findings (duplicate titles / descriptions).
+    site_findings: list[Finding] = field(default_factory=list)
+
+    def has_metadata_errors(self) -> bool:
+        from .metadata import has_errors
+
+        return has_errors(self.metadata_findings, self.site_findings)
 
 
 def _resolve_alias(url: str, start_url: str, canonical_aliases: list[str]) -> str:
@@ -35,7 +53,8 @@ def _resolve_alias(url: str, start_url: str, canonical_aliases: list[str]) -> st
     for alias in canonical_aliases:
         alias_parsed = urlparse(alias)
         if parsed.hostname in (start_hostname, alias_parsed.hostname):
-            return f"{alias_parsed.scheme}://{alias_parsed.netloc}{parsed.path}"
+            path = parsed.path or "/"
+            return f"{alias_parsed.scheme}://{alias_parsed.netloc}{path}"
     return url
 
 
@@ -184,9 +203,17 @@ async def crawl(
     sizes: list[str] | None = None,
     traverse: bool = True,
     canonical_aliases: list[str] | None = None,
+    checks_config: ChecksConfig | None = None,
     console: Console | None = None,
 ) -> CrawlResult:
+    """Crawl ``start_url`` and evaluate the requested checks.
+
+    ``checks_config`` is a :class:`~site_sweeper_cli.metadata.ChecksConfig`
+    describing which metadata checks are enabled.  Passing ``None`` disables
+    the metadata checks.
+    """
     from .checks import check_canonical_tag
+    from .metadata import evaluate_metadata, extract_page_metadata
     from .screenshots import VIEWPORT_SIZES, take_screenshot
 
     if console is None:
@@ -270,6 +297,14 @@ async def crawl(
                         page_result.canonical_issues,
                     ) = await check_canonical_tag(page, url, start_url, canonical_aliases)
 
+                if not page_result.metadata_checked:
+                    extracted = await extract_page_metadata(page)
+                    page_result.title = extracted.title
+                    page_result.description = extracted.description
+                    page_result.headings = extracted.headings
+                    page_result.h1_texts = extracted.h1_texts
+                    page_result.metadata_checked = True
+
                 if take_screenshots:
                     page_result.screenshot_paths[size_name] = await take_screenshot(
                         page, url, screenshots_dir, size_name
@@ -310,5 +345,11 @@ async def crawl(
         result.pages, start_url, canonical_aliases
     )
     result.missing_canonical = _compute_missing_canonical(result.pages, start_url)
+
+    if checks_config is not None:
+        (
+            result.metadata_findings,
+            result.site_findings,
+        ) = evaluate_metadata(list(result.pages.values()), checks_config)
 
     return result

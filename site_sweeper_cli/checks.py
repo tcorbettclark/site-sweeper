@@ -5,6 +5,16 @@ from urllib.parse import urlparse
 from playwright.async_api import Page
 
 
+def _path(parsed) -> str:
+    """Return the URL path, treating an empty path as the root "/".
+
+    ``urlparse("https://example.com").path`` is ``""`` while
+    ``urlparse("https://example.com/").path`` is ``"/"``; both are the root
+    page, so they must compare equal.
+    """
+    return parsed.path or "/"
+
+
 def _urls_match_ignoring_alias(
     url_a: str, url_b: str, start_url: str, canonical_aliases: list[str]
 ) -> bool:
@@ -12,7 +22,7 @@ def _urls_match_ignoring_alias(
         return True
     parsed_a = urlparse(url_a)
     parsed_b = urlparse(url_b)
-    if parsed_a.path != parsed_b.path:
+    if _path(parsed_a) != _path(parsed_b):
         return False
     hostnames = {urlparse(start_url).hostname}
     for alias in canonical_aliases:

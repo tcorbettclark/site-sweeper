@@ -1,8 +1,16 @@
 from __future__ import annotations
 
 from rich.console import Console
+from rich.markup import escape
 
 from .crawler import CrawlResult, PageResult
+from .metadata import Finding
+
+_SEVERITY_STYLE = {
+    "error": "red",
+    "warn": "yellow",
+    "note": "cyan",
+}
 
 
 def _invert_by_source(data: dict[str, list[str]]) -> dict[str, list[str]]:
@@ -11,6 +19,17 @@ def _invert_by_source(data: dict[str, list[str]]) -> dict[str, list[str]]:
         for source in sources:
             by_source.setdefault(source, set()).add(target)
     return {k: sorted(v) for k, v in sorted(by_source.items())}
+
+
+def _print_metadata_findings(
+    findings: list[Finding], console: Console, indent: str = "  "
+) -> None:
+    for finding in findings:
+        style = _SEVERITY_STYLE.get(finding.severity, "yellow")
+        console.print(
+            f"{indent}[{style}]\u26a0 [bold]{escape(finding.check_id)}[/bold] "
+            f"{escape(finding.message)}[/{style}]"
+        )
 
 
 def print_summary(result: CrawlResult, console: Console | None = None) -> None:
@@ -36,6 +55,7 @@ def print_summary(result: CrawlResult, console: Console | None = None) -> None:
             blocked_external_by_source,
             non_canonical_by_source,
             missing_canonical_by_source,
+            result.metadata_findings,
         )
         if p.status and 200 <= p.status < 400 and not has_issues:
             ok_count += 1
@@ -47,6 +67,9 @@ def print_summary(result: CrawlResult, console: Console | None = None) -> None:
     non_canonical_count = len(result.non_canonical_links)
     broken_external_count = len(result.broken_external_links)
     blocked_external_count = len(result.blocked_external_links)
+    metadata_finding_count = sum(
+        len(findings) for findings in result.metadata_findings.values()
+    ) + len(result.site_findings)
 
     console.print(f"\n[bold]Sweep complete![/bold] Visited {total} page(s)\n")
 
@@ -58,6 +81,7 @@ def print_summary(result: CrawlResult, console: Console | None = None) -> None:
             blocked_external_by_source,
             non_canonical_by_source,
             missing_canonical_by_source,
+            result.metadata_findings,
         ):
             continue
 
@@ -70,6 +94,10 @@ def print_summary(result: CrawlResult, console: Console | None = None) -> None:
 
         for issue in p.canonical_issues:
             console.print(f"  [yellow]\u26a0 {issue}[/yellow]")
+
+        _print_metadata_findings(
+            result.metadata_findings.get(p.url, []), console
+        )
 
         if p.url in missing_canonical_by_source:
             targets = missing_canonical_by_source[p.url]
@@ -111,6 +139,16 @@ def print_summary(result: CrawlResult, console: Console | None = None) -> None:
 
         console.print("")
 
+    if result.site_findings:
+        console.print("[bold]Site-wide[/bold]")
+        for finding in result.site_findings:
+            style = _SEVERITY_STYLE.get(finding.severity, "yellow")
+            console.print(
+                f"  [{style}]\u26a0 [bold]{escape(finding.check_id)}[/bold] "
+                f"{escape(finding.message)}[/{style}]"
+            )
+        console.print("")
+
     summary_parts = [
         f"[green]{ok_count} OK[/green]",
         f"[red]{broken_page_count} broken[/red]",
@@ -128,6 +166,10 @@ def print_summary(result: CrawlResult, console: Console | None = None) -> None:
             f"[yellow]{non_canonical_count} non-canonical links[/yellow]",
         ]
     )
+    if metadata_finding_count:
+        summary_parts.append(
+            f"[yellow]{metadata_finding_count} metadata findings[/yellow]"
+        )
     console.print(" | ".join(summary_parts))
 
 
@@ -138,10 +180,13 @@ def _page_has_issues(
     blocked_external_by_source: dict[str, list[str]],
     non_canonical_by_source: dict[str, list[str]],
     missing_canonical_by_source: dict[str, list[str]],
+    metadata_findings: dict[str, list[Finding]] | None = None,
 ) -> bool:
     if p.status is None or (p.status and p.status >= 400):
         return True
     if p.canonical_issues:
+        return True
+    if metadata_findings and metadata_findings.get(p.url):
         return True
     if p.url in broken_by_source:
         return True

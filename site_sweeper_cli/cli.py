@@ -1,14 +1,14 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
-import shutil
 from urllib.parse import urlparse
 
 import typer
 from rich.console import Console
 
-from .crawler import crawl
+from .crawler import CrawlResult, crawl
 
 app = typer.Typer(
     help="Sweep a website for links, screenshots, link data, and broken links."
@@ -22,17 +22,19 @@ def _check_playwright_browsers() -> None:
         with sync_playwright() as p:
             browser = p.chromium.launch(headless=True)
             browser.close()
-    except Exception:
+    except Exception as exc:
         console = Console()
-        playwright_cmd = shutil.which("playwright")
-        if playwright_cmd:
-            cmd = "playwright install chromium"
-        else:
-            cmd = "python -m playwright install chromium"
+        # Use ``python -m playwright`` rather than the standalone
+        # ``playwright`` executable: it resolves to the interpreter of the
+        # virtualenv site-sweeper is running in, so the browser is installed
+        # for the correct Playwright version.
+        reason = str(exc).strip().splitlines()[0] if str(exc).strip() else repr(exc)
         console.print(
-            "\n[bold red]Playwright browsers are not installed.[/bold red]\n"
-            "Install the required browser by running:\n\n"
-            f"  [bold]{cmd}[/bold]\n"
+            "\n[bold red]Could not launch the Playwright Chromium browser.[/bold red]\n"
+            f"  {reason}\n\n"
+            "Install the matching browser in the same virtualenv that runs "
+            "site-sweeper:\n\n"
+            "  [bold]python -m playwright install chromium[/bold]\n"
         )
         raise typer.Exit(code=1)
 
@@ -55,6 +57,44 @@ def _derive_canonical_info(
     return canonical_base, start_origin
 
 
+def _write_report(
+    result: CrawlResult, report_path: str, start_url: str
+) -> None:
+    """Write a machine-readable report of metadata findings."""
+    from .metadata import CHECK_IDS
+
+    payload = {
+        "start_url": start_url,
+        "checks": list(CHECK_IDS),
+        "findings": [],
+        "site_findings": [],
+    }
+    for url in sorted(result.metadata_findings):
+        for finding in result.metadata_findings[url]:
+            payload["findings"].append(
+                {
+                    "check_id": finding.check_id,
+                    "severity": finding.severity,
+                    "url": finding.url or url,
+                    "message": finding.message,
+                }
+            )
+    for finding in result.site_findings:
+        payload["site_findings"].append(
+            {
+                "check_id": finding.check_id,
+                "severity": finding.severity,
+                "urls": finding.urls,
+                "value": finding.value,
+                "message": finding.message,
+            }
+        )
+
+    with open(report_path, "w") as handle:
+        json.dump(payload, handle, indent=2)
+        handle.write("\n")
+
+
 def _run_crawl(
     url: str,
     delay: int = 100,
@@ -67,7 +107,17 @@ def _run_crawl(
     external: bool = False,
     traverse: bool = True,
     canonical_origin: str | None = None,
+    config_path: str | None = None,
+    report_path: str | None = None,
 ) -> None:
+    from .metadata import load_checks_config
+
+    try:
+        checks_config = load_checks_config(config_path)
+    except (FileNotFoundError, ValueError) as exc:
+        Console().print(f"[red]Config error:[/red] {exc}")
+        raise typer.Exit(code=1)
+
     _check_playwright_browsers()
 
     save_to_svg = os.environ.get("SITE_SWEEPER_SVG")
@@ -104,6 +154,7 @@ def _run_crawl(
             traverse=traverse,
             check_external=external,
             canonical_aliases=[canonical_aliases] if canonical_aliases else None,
+            checks_config=checks_config,
             console=console,
         )
     )
@@ -111,6 +162,10 @@ def _run_crawl(
     from .display import print_summary
 
     print_summary(result, console=console)
+
+    if report_path:
+        _write_report(result, report_path, url)
+        console.print(f"\n[green]Report written to[/green] {report_path}")
 
     if links and result.pages:
         from .links import write_internal_links
@@ -124,6 +179,9 @@ def _run_crawl(
 
     if save_to_svg:
         console.save_svg(save_to_svg)
+
+    if result.has_metadata_errors():
+        raise typer.Exit(code=1)
 
 
 @app.command()
@@ -163,6 +221,16 @@ def sweep(
         "--canonical-origin",
         help="The production origin for canonical checks (defaults to the crawled URL's origin)",
     ),
+    config: str = typer.Option(
+        None,
+        "--config",
+        help="Path to a config file (defaults to ./site-sweeper.toml if present)",
+    ),
+    report: str = typer.Option(
+        None,
+        "--report",
+        help="Write a machine-readable JSON report of metadata findings to this path",
+    ),
 ) -> None:
     from .screenshots import VIEWPORT_SIZES
 
@@ -190,4 +258,6 @@ def sweep(
         external=external,
         traverse=traverse,
         canonical_origin=canonical_origin,
+        config_path=config,
+        report_path=report,
     )

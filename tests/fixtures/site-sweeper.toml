@@ -1,0 +1,6 @@
+# Configuration used by the metadata-check integration tests.
+#
+# The ignored page is published but deliberately unindexed, so it should not
+# be reported even though it has no title, description or h1.
+
+ignore = ["/ignored/"]
